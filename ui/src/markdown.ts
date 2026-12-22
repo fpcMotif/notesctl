@@ -1,5 +1,6 @@
 // Turns the small Markdown people type into NotesCTL compose blocks, so appends
-// and new notes arrive as real Notes headings, lists, and checklists.
+// and new notes arrive as real Notes headings, lists, and checklists. Notes adds
+// no space around paragraphs, so every blank line stays, except inside a list.
 
 export type ComposeBlock =
   | { type: "title" | "heading" | "subheading" | "body" | "quote" | "code"; text: string }
@@ -11,36 +12,44 @@ export function markdownToBlocks(markdown: string): ComposeBlock[] {
   const blocks: ComposeBlock[] = [];
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const last = () => blocks[blocks.length - 1];
+  let start = 0; // the line the next block starts on
+  const add = (block: ComposeBlock) => {
+    for (let above = start - 1; above >= 0 && !lines[above].trim(); above--) blocks.push({ type: "body", text: "" });
+    blocks.push(block);
+  };
+  let list = { indent: 0, numbered: false }; // the outermost list now being read
+  const addItem = (block: Extract<ComposeBlock, { items: unknown[] }>) => {
+    const previous = last();
+    const indent = lines[start].search(/\S/);
+    const numbered = block.type === "numbered";
+    const inList = previous && "items" in previous && (indent > list.indent || numbered === list.numbered);
+    if (!inList) list = { indent, numbered };
+    if (previous?.type === block.type) (previous.items as unknown[]).push(...block.items);
+    else if (inList) blocks.push(block);
+    else add(block);
+  };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
+    start = index;
     if (/^\s*```/.test(line)) {
       const code: string[] = [];
       while (++index < lines.length && !/^\s*```/.test(lines[index])) code.push(lines[index]);
-      blocks.push({ type: "code", text: code.join("\n") });
+      add({ type: "code", text: code.join("\n") });
       continue;
     }
     if (!line.trim()) continue;
     let match: RegExpExecArray | null;
-    if ((match = /^\s*#\s+(.*)$/.exec(line))) blocks.push({ type: "heading", text: match[1].trim() });
-    else if ((match = /^\s*#{2,6}\s+(.*)$/.exec(line))) blocks.push({ type: "subheading", text: match[1].trim() });
-    else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) blocks.push({ type: "divider" });
+    if ((match = /^\s*#\s+(.*)$/.exec(line))) add({ type: "heading", text: match[1].trim() });
+    else if ((match = /^\s*#{2,6}\s+(.*)$/.exec(line))) add({ type: "subheading", text: match[1].trim() });
+    else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) add({ type: "divider" });
     else if ((match = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line))) {
-      const item = { text: match[2].trim(), checked: match[1] !== " " };
-      const previous = last();
-      if (previous?.type === "checklist") previous.items.push(item);
-      else blocks.push({ type: "checklist", items: [item] });
-    } else if ((match = /^\s*[-*+]\s+(.*)$/.exec(line))) push(blocks, "bulleted", match[1].trim());
-    else if ((match = /^\s*\d+[.)]\s+(.*)$/.exec(line))) push(blocks, "numbered", match[1].trim());
-    else if ((match = /^\s*>\s?(.*)$/.exec(line))) blocks.push({ type: "quote", text: match[1] });
-    else blocks.push({ type: "body", text: line.replace(/\s+$/, "") });
+      addItem({ type: "checklist", items: [{ text: match[2].trim(), checked: match[1] !== " " }] });
+    } else if ((match = /^\s*[-*+]\s+(.*)$/.exec(line))) addItem({ type: "bulleted", items: [match[1].trim()] });
+    else if ((match = /^\s*\d+[.)]\s+(.*)$/.exec(line))) addItem({ type: "numbered", items: [match[1].trim()] });
+    else if ((match = /^\s*>\s?(.*)$/.exec(line))) add({ type: "quote", text: match[1] });
+    else add({ type: "body", text: line.replace(/\s+$/, "") });
   }
   return blocks;
-}
-
-function push(blocks: ComposeBlock[], type: "bulleted" | "numbered", text: string) {
-  const previous = blocks[blocks.length - 1];
-  if (previous && previous.type === type) previous.items.push(text);
-  else blocks.push({ type, items: [text] });
 }
 
 // Word-level diff for the review sheet (longest common subsequence).

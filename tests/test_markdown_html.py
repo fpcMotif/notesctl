@@ -1,38 +1,32 @@
 import pytest
 
-from notesctl.markdown_html import markdown_to_html, strip_matching_leading_h1
+from notesctl.markdown_html import markdown_below_title, markdown_to_html
 
 
 @pytest.mark.parametrize(
     ("markdown", "expected"),
     [
-        ("# Title\n\nBody\nNext", "Body\nNext"),
-        ("# Title\r\n\r\nBody\r\nNext", "Body\r\nNext"),
-        ("# Title\r\rBody\rNext", "Body\rNext"),
-        ("# Title\nBody", "Body"),
+        ("# Title\n\nBody\nNext", "\nBody\nNext"),
+        ("# Title\r\n\r\nBody\r\nNext", "\nBody\r\nNext"),
+        ("# Title\r\rBody\rNext", "\nBody\rNext"),
+        ("# Title\n   \nBody", "\nBody"),
+        ("# Title\nBody", "\nBody"),
         ("# Title", ""),
+        ("# Title\n\n", ""),
+        ("", ""),
+        ("Body", "\nBody"),
+        ("\n\n    code", "\n    code"),
     ],
 )
-def test_strip_matching_leading_h1(markdown, expected):
-    assert strip_matching_leading_h1(markdown, "Title") == expected
+def test_one_blank_line_separates_the_title_from_the_body(markdown, expected):
+    assert markdown_below_title(markdown, "Title") == expected
 
 
-@pytest.mark.parametrize(
-    "markdown",
-    [
-        "# Different\n\nBody",
-        "# title\n\nBody",
-        "# Title \n\nBody",
-        "#  Title\n\nBody",
-        " # Title\n\nBody",
-        "\n# Title\n\nBody",
-        "## Title\n\nBody",
-    ],
-)
-def test_strip_matching_leading_h1_is_exact_and_preserves_other_headings(markdown):
+@pytest.mark.parametrize("heading", ["# Different", "# title", "# Title ", "#  Title", " # Title", "## Title"])
+def test_only_the_exact_title_heading_is_dropped(heading):
     # Title matching is case-sensitive and whitespace-sensitive. Only an exact
     # H1 on the first line is the title that Notes will add separately.
-    assert strip_matching_leading_h1(markdown, "Title") == markdown
+    assert markdown_below_title(f"{heading}\n\nBody", "Title") == f"\n{heading}\n\nBody"
 
 
 def test_heading_and_paragraph():
@@ -119,8 +113,8 @@ def test_fenced_code_stays_literal():
         "Setup:\n\n```sh\n# install\n- not a list\nrm *.tmp *.bak <b>\n\n  kept\n```\n\n**after**\n"
     )
     assert html == (
-        "<p>Setup:</p>"
-        "<pre># install<br>- not a list<br>rm *.tmp *.bak &lt;b&gt;<br><br>  kept</pre>"
+        "<p>Setup:</p><div><br></div>"
+        "<pre># install<br>- not a list<br>rm *.tmp *.bak &lt;b&gt;<br><br>  kept</pre><div><br></div>"
         "<p><b>after</b></p>"
     )
 
@@ -167,7 +161,7 @@ def test_links_to_schemes_notes_may_not_use_stay_plain_text():
 def test_nested_lists_keep_their_levels_and_mixed_styles():
     html = markdown_to_html("- one\n  - two\n    1. three\n- four\n\n1. first\n\n   - inside\n2. second")
     assert html == (
-        "<ul><li>one<ul><li>two<ol><li>three</li></ol></li></ul></li><li>four</li></ul>"
+        "<ul><li>one<ul><li>two<ol><li>three</li></ol></li></ul></li><li>four</li></ul><div><br></div>"
         "<ol><li>first<ul><li>inside</li></ul></li><li>second</li></ol>"
     )
 
@@ -196,3 +190,18 @@ def test_what_notes_cannot_hold_is_reported():
     warnings = []
     markdown_to_html("- a\n  - b\n\n| a |\n|---|\n| 1 |", warnings)
     assert warnings == []
+
+
+BLANK = "<div><br></div>"
+
+
+def test_every_blank_line_stays_except_inside_a_list():
+    # Notes puts no space around headings or paragraphs, so a note without
+    # blank lines reads as one packed block.
+    html = markdown_to_html(
+        "\nIntro\n\n## First\n\nOne\n\n\nTwo\nstill two\n## Tight\n- a\n\n- b\n\n1. c\n\nEnd\n\n"
+    )
+    assert html == (
+        f"{BLANK}<p>Intro</p>{BLANK}<h2>First</h2>{BLANK}<p>One</p>{BLANK}{BLANK}<p>Two</p><p>still two</p>"
+        f"<h2>Tight</h2><ul><li>a</li><li>b</li></ul>{BLANK}<ol><li>c</li></ol>{BLANK}<p>End</p>"
+    )

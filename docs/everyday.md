@@ -172,12 +172,13 @@ note or appends to an existing one:
 
 - Create always makes a fresh note, even if one with that title exists. If the
   Markdown starts with exactly `# <title>` (same case and spacing), create
-  drops that line and one blank line after it, because the title is added
-  separately.
+  drops that line, because the title is added separately.
 - Append keeps the complete source. It follows the same two-step review as
   the writes above. Public append takes an Automation ID with `--append-to`,
   or the first title match with `--append-title` plus `--unguarded`. Private
   append takes the exact note UUID.
+- Every blank line stays, except inside a list, where it would restart the
+  numbering. Create also puts one under the title.
 - Fenced code blocks stay literal. Public import turns each one into a single
   preformatted block and never reads its lines as headings, lists, or
   emphasis. An image (`![alt](url)`) becomes a link labeled with its alt

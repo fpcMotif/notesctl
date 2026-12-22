@@ -12,7 +12,7 @@ Preview before you apply. To change an existing note, call `notesctl_preview_edi
 
 Pass the apply tool the same content as the preview: the same `operations`, or the same `position` and `blocks`. A preview changes nothing. If the note changed in between, the apply is refused with `revision_conflict`: preview again.
 
-`notesctl_create` and `notesctl_preview_add_content` take `blocks`: `heading`, `subheading`, `body`, `quote`, `code`, `bulleted`, `dashed`, `numbered`, `checklist`, `divider`, `link`, and `table`. Text blocks take `text` or styled `runs`, lists and checklists take `items`, a `table` takes `rows`, and a `link` takes `url` and optional `text`. To link to another note, add a run of only `{"noteLink": "<note UUID>"}`:
+`notesctl_create` and `notesctl_preview_add_content` take `blocks`: `heading`, `subheading`, `body`, `quote`, `code`, `bulleted`, `dashed`, `numbered`, `checklist`, `divider`, `link`, and `table`. Text blocks take `text` or styled `runs`, lists and checklists take `items`, a `table` takes `rows`, and a `link` takes `url` and optional `text`. Notes adds no space between blocks: start with a blank line, `{"type": "body", "text": ""}`, and put one between every two blocks. To link to another note, add a run of only `{"noteLink": "<note UUID>"}`:
 
 ```json
 [{"type": "heading", "text": "Highlights"},

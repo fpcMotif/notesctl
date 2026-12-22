@@ -39,22 +39,17 @@ ALIGNMENT_WARNING = "Table column alignment was not kept."
 TASK_WARNING = "Task items became plain rows with \u2610 or \u2611. Use --private for real checklists."
 
 
-def strip_matching_leading_h1(markdown: str, title: str) -> str:
-    """Remove an exact leading ``# title`` that Notes will add separately.
+def markdown_below_title(markdown: str, title: str) -> str:
+    """The Markdown that goes under a new note's title, after one blank line.
 
-    Matching is deliberately case-sensitive and whitespace-sensitive. This only
-    removes the first line and one optional blank separator line; callers decide
-    whether the operation is appropriate for their write mode.
+    An exact leading ``# title`` is dropped, because Notes adds the title
+    separately. Matching is deliberately case-sensitive and whitespace-sensitive.
     """
     first_line = re.match(r"([^\r\n]*)(\r\n|\r|\n|$)", markdown)
-    if first_line is None or first_line.group(1) != f"# {title}":
-        return markdown
-
-    remainder = markdown[first_line.end() :]
-    blank_line = re.match(r"\r\n|\r|\n", remainder)
-    if blank_line:
-        remainder = remainder[blank_line.end() :]
-    return remainder
+    if first_line is not None and first_line.group(1) == f"# {title}":
+        markdown = markdown[first_line.end() :]
+    markdown = re.sub(r"\A(?:[ \t]*(?:\r\n|\r|\n))+", "", markdown)
+    return f"\n{markdown}" if markdown.strip() else ""
 
 
 def _inline(text: str) -> str:
@@ -99,8 +94,10 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
     """Convert a Markdown string into an HTML fragment for Notes.
 
     Fenced code blocks stay literal: their lines are escaped into one ``<pre>``
-    and never read as headings, lists, or emphasis. ``warnings`` collects what
-    Notes cannot hold, once each.
+    and never read as headings, lists, or emphasis. Notes adds no space around
+    paragraphs, so every blank line stays. Only those inside a list go, because
+    they would restart its numbering. ``warnings`` collects what Notes cannot
+    hold, once each.
     """
 
     def warn(message: str) -> None:
@@ -121,6 +118,13 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
     fence: tuple[str, int, int] | None = None  # marker, length, indent
     code: list[str] = []
 
+    def space() -> None:
+        """Keep the blank lines above the block that starts at ``index``."""
+        above = index - 1
+        while above >= 0 and not lines[above].strip():
+            out.append("<div><br></div>")
+            above -= 1
+
     def close_list(keep: int = 0) -> None:
         while len(lists) > keep:
             out.append(f"</li></{lists.pop()[1]}>")
@@ -133,6 +137,8 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
                 out.append(f"</li><li>{content}")
                 return
             close_list(len(lists) - 1)
+        if not lists:
+            space()
         lists.append((indent, tag))
         out.append(f"<{tag}><li>{content}")
 
@@ -162,6 +168,7 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
         opening = _FENCE_OPEN.match(raw)
         if opening:
             close_list()
+            space()
             fence = (opening.group(2)[0], len(opening.group(2)), len(opening.group(1)))
             continue
 
@@ -172,6 +179,7 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
         heading = re.match(r"^(#{1,6})\s+(.*)$", line)
         if heading:
             close_list()
+            space()
             level = min(len(heading.group(1)), 6)
             out.append(f"<h{level}>{inline(heading.group(2))}</h{level}>")
             continue
@@ -189,6 +197,7 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
         rule = _table_cells(lines[index + 1]) if "|" in line and index + 1 < len(lines) else []
         if len(rule) == len(_table_cells(line)) and all(map(_TABLE_RULE_CELL.fullmatch, rule)):
             close_list()
+            space()
             table_end = index + 2
             while table_end < len(lines) and "|" in lines[table_end]:
                 table_end += 1
@@ -206,6 +215,7 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
         quote = re.match(r"^>\s?(.*)$", line)
         if quote:
             close_list()
+            space()
             out.append(f"<blockquote>{inline(quote.group(1))}</blockquote>")
             continue
 
@@ -215,6 +225,7 @@ def markdown_to_html(markdown: str, warnings: list[str] | None = None) -> str:
             continue
 
         close_list()
+        space()
         out.append(f"<p>{inline(line)}</p>")
 
     if fence is not None:

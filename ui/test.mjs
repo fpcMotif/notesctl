@@ -65,6 +65,7 @@ test("unquote reads back only the escapes quote writes, as the search parser doe
 test("markdown becomes native compose blocks", () => {
   assert.deepEqual(markdownToBlocks("# Plan\n\n- one\n- two\n- [ ] buy\n- [x] done\n1. first\n> quoted\n---\n```\ncode\n```\nplain"), [
     { type: "heading", text: "Plan" },
+    { type: "body", text: "" },
     { type: "bulleted", items: ["one", "two"] },
     { type: "checklist", items: [{ text: "buy", checked: false }, { text: "done", checked: true }] },
     { type: "numbered", items: ["first"] },
@@ -199,4 +200,12 @@ test("a click refused because the host was busy can be tried again", async () =>
   });
   for (let click = 0; click < 2; click++) await assert.rejects(bridge.mutate("notesctl_pin", { note_uuid: "N" }), { code: "broker_busy" });
   assert.equal(new Set(ids).size, 2);
+});
+
+test("every blank line stays except inside a list, because Notes adds no space", () => {
+  const text = (markdown) => markdownToBlocks(markdown).map((block) => ("items" in block ? block.items.length : (block.text ?? block.type)));
+  assert.deepEqual(text("Intro\n\n## First\n\nOne\n\n\nTwo\n## Tight\n- a\n\n- b\n\n1. c\n\nEnd\n"), ["Intro", "", "First", "", "One", "", "", "Two", "Tight", 2, "", 1, "", "End"]);
+  assert.deepEqual(text("\ntext:\n- a\n\n"), ["", "text:", 1]);
+  assert.deepEqual(text("- a\n\n  1. b\n\n  2. c\n\n- d\n\n- [ ] e\n\n1. f"), [1, 2, 1, 1, "", 1]);
+  assert.deepEqual(text("  - a\n\n  1. b"), [1, "", 1]);
 });

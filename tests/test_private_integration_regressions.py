@@ -25,7 +25,14 @@ from pathlib import Path
 
 import pytest
 
-from notesctl.notes_proto import ATTACHMENT_CHAR, LIST_STYLES, _note_blob_from_payload, parse_fields
+from notesctl.notes_proto import (
+    ATTACHMENT_CHAR,
+    LIST_STYLES,
+    _extract_note_text_and_runs,
+    _note_blob_from_payload,
+    _runs_covering_text,
+    parse_fields,
+)
 from notesctl.private import PRIVATE_PROTOCOL_VERSION, REQUIRED_PRIVATE_ACTIONS
 from tests.proto_builders import (
     decode_note_runs,
@@ -4583,7 +4590,7 @@ let y = 2
         note = store.get_note(created["identifier"])
     # The native title must end with its own paragraph break; the block view
     # splits on style changes and would hide a glued "TitleHeading".
-    assert note["body"].startswith(f"{title}\nHeading\nSecond level\n")
+    assert note["body"].startswith(f"{title}\nHeading\n\nSecond level\n")
     blocks = [block for block in note["blocks"] if block.get("text")]
     # Heading levels are the inverse of the Markdown export: # -> title,
     # ## -> heading, ### and deeper -> subheading.
@@ -4609,6 +4616,86 @@ let y = 2
     assert [block.get("checked") for block in blocks[11:13]] == [False, True]
     assert all(block["blockQuote"] for block in blocks[13:15])
     assert blocks[6]["runs"][1].get("bold") is True
+
+
+def test_compose_keeps_blank_blocks_at_the_start(copy_store: CopyStoreHarness):
+    # A blank first block was dropped, so the text sat right under the title.
+    blocks = [{"type": "body", "text": text} for text in ("", "One", "", "Two")]
+    note = copy_store.call({"action": "compose_note", "mode": "create", "title": "Blank", "blocks": blocks})["identifier"]
+    copy_store.call({"action": "compose_note", "mode": "append", "identifier": note, "blocks": blocks})
+    with NotesStore(copy_store.path) as store:
+        assert store.get_note(note)["body"] == "Blank\n\nOne\n\nTwo\n\nOne\n\nTwo"
+
+
+def test_private_markdown_keeps_every_blank_line_except_inside_a_list(copy_store: CopyStoreHarness):
+    # Notes puts no space around headings or paragraphs, so a note without
+    # blank lines reads as one packed block.
+    markdown = """
+Intro
+
+## First
+
+One **bold**
+tail
+
+
+Two
+## Tight
+1. a
+
+2. b
+
+- [x] c
+
+> q1
+>
+> q2
+
+| t |
+| --- |
+| 1 |
+
+End:
+- d
+
+***
+Tight divider
+
+
+[link]: https://example.com
+
+---
+
+Last
+
+    code
+    >
+
+```
+fence
+```
+
+---
+After code
+"""
+    created = copy_store.call({"action": "set_rich_body", "title": "Spacing", "markdown": markdown})
+    with NotesStore(copy_store.path) as store:
+        note = store.get_note(created["identifier"])
+    assert note["body"].split("\n") == [
+        "Spacing", "", "Intro", "", "First", "", "One bold tail", "", "", "Two", "Tight",
+        "a", "b", "", "c", "", "q1", "", "q2", "", "[attachment]", "", "End:", "d",
+        "", "\u2e3b", "Tight divider", "", "", "", "\u2e3b", "", "Last", "", "code", ">", "", "fence", "", "\u2e3b", "After code",
+    ]
+    assert "1. a\n2. b" in note["markdown"]
+    # The blank line inside a quote belongs to it, so the quote stays in one piece.
+    with sqlite3.connect(copy_store.path) as conn:
+        payload = gzip.decompress(conn.execute(
+            "SELECT ZDATA FROM ZICNOTEDATA WHERE Z_PK=(SELECT ZNOTEDATA FROM ZICCLOUDSYNCINGOBJECT WHERE ZIDENTIFIER=?)",
+            (created["identifier"],),
+        ).fetchone()[0])
+    text, runs = _extract_note_text_and_runs(_note_blob_from_payload(payload))
+    quoted = "".join(part for part, run in _runs_covering_text(text, runs) if run and run.block_quote)
+    assert quoted == "q1\n\nq2\n"
 
 
 @pytest.mark.parametrize("route", ["create", "append"])
@@ -4662,7 +4749,7 @@ After
         ("checklist", 1, "nested open", False),
     ]
     assert table == [["Name", "Site"], ["Alice | Bob", "home"], ["", "last"]]
-    assert note["body"].endswith("nested open\n[attachment]\nAfter")
+    assert note["body"].endswith("nested open\n\n[attachment]\n\nAfter")
 
 
 def test_append_rich_starts_a_new_paragraph_after_existing_content(
@@ -4689,7 +4776,7 @@ def test_append_rich_starts_a_new_paragraph_after_existing_content(
     with NotesStore(copy_store.path) as store:
         note = store.get_note(created["identifier"])
     assert note["body"].endswith(
-        "Existing last paragraph\nAppended heading\nAppended body."
+        "Existing last paragraph\nAppended heading\n\nAppended body."
     )
     blocks = [block for block in note["blocks"] if block.get("text")]
     assert [(block["style"], block["text"]) for block in blocks[-3:]] == [

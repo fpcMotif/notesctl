@@ -2747,6 +2747,71 @@ static NSAttributedString *markdownStoredText(NSAttributedString *text) {
     return stored;
 }
 
+// The first and last source line of parsed Markdown text, or zeros where the
+// parser gives none (a divider).
+static void markdownSourceLines(NSAttributedString *text, NSInteger *firstOut, NSInteger *lastOut) {
+    [text enumerateAttribute:NSMarkdownSourcePositionAttributeName inRange:NSMakeRange(0, text.length) options:0
+                  usingBlock:^(NSAttributedStringMarkdownSourcePosition *position, __unused NSRange range, __unused BOOL *stop) {
+        if (position.startLine > 0) {
+            *firstOut = *firstOut ?: position.startLine;
+            *lastOut = MAX(*lastOut, position.endLine);
+        }
+    }];
+}
+
+// One source line, counted from 1, without spaces or quote marks.
+static NSString *markdownBareLine(NSArray<NSString *> *lines, NSUInteger line) {
+    NSCharacterSet *marks = [NSCharacterSet characterSetWithCharactersInString:@"> \t"];
+    return [[lines[line - 1] componentsSeparatedByCharactersInSet:marks] componentsJoinedByString:@""];
+}
+
+static BOOL markdownLineIsDivider(NSArray<NSString *> *lines, NSUInteger line) {
+    NSString *bare = markdownBareLine(lines, line);
+    return bare.length >= 3 && [@"-*_" containsString:[bare substringToIndex:1]] &&
+        ![bare stringByReplacingOccurrencesOfString:[bare substringToIndex:1] withString:@""].length;
+}
+
+// Corrects the lines the parser gives for each block: it gives a divider none,
+// and counts the blank lines after indented code as part of it.
+static void markdownPlaceBlocks(NSArray<NSMutableDictionary *> *blocks, NSArray<NSString *> *lines) {
+    NSUInteger last = 0;
+    for (NSMutableDictionary *block in blocks) {
+        NSUInteger first = [block[@"firstLine"] unsignedIntegerValue];
+        if (first) {
+            last = MIN([block[@"lastLine"] unsignedIntegerValue], lines.count);
+            while (last > first && ![lines[last - 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length) {
+                last--;
+            }
+        } else {
+            first = last + 1;
+            for (NSUInteger line = first; line <= lines.count; line++) {
+                if (markdownLineIsDivider(lines, line)) {
+                    first = line;
+                    break;
+                }
+            }
+            last = first;
+        }
+        block[@"firstLine"] = @(first);
+        block[@"lastLine"] = @(last);
+    }
+}
+
+// Notes adds no space around paragraphs, so every blank line above a block stays.
+// Only those inside a list go, because they would restart its numbering. `above`
+// is nil for the first block.
+static NSUInteger markdownBlankLines(NSArray<NSString *> *lines, NSDictionary *above, NSDictionary *block) {
+    NSPresentationIntent *list = markdownListIntents(block[@"intents"]).lastObject;
+    if (list && markdownListIntents(above[@"intents"]).lastObject.identity == list.identity) {
+        return 0;
+    }
+    NSUInteger blank = 0;
+    for (NSUInteger line = [above[@"lastLine"] unsignedIntegerValue] + 1; line < [block[@"firstLine"] unsignedIntegerValue]; line++) {
+        blank += !markdownBareLine(lines, line).length;
+    }
+    return blank;
+}
+
 static NSString * const kMarkdownAlignmentWarning = @"Table column alignment was not kept.";
 
 // Add one table cell's text to the grid being collected for its table.
@@ -2796,6 +2861,7 @@ static NSAttributedString *attributedStringFromMarkdown(
     NSError *error = nil;
     NSAttributedStringMarkdownParsingOptions *options = [[NSAttributedStringMarkdownParsingOptions alloc] init];
     options.interpretedSyntax = NSAttributedStringMarkdownInterpretedSyntaxFull;
+    options.appliesSourcePositionAttributes = YES;
     NSAttributedString *parsed = [[NSAttributedString alloc] initWithMarkdownString:markdown options:options baseURL:nil error:&error];
     if (!parsed) {
         failWithCode(@"invalid_request", error.localizedDescription ?: @"Could not parse markdown");
@@ -2815,13 +2881,16 @@ static NSAttributedString *attributedStringFromMarkdown(
         }
         NSArray<NSPresentationIntent *> *intents =
             markdownPresentationIntents(value);
+        NSInteger firstLine = 0, lastLine = 0;
+        markdownSourceLines([parsed attributedSubstringFromRange:range], &firstLine, &lastLine);
         for (NSPresentationIntent *table in intents) {
             if (table.intentKind != NSPresentationIntentKindTable) {
                 continue;
             }
             NSString *tableIdentity = [NSString stringWithFormat:@"table:%ld", (long)table.identity];
             if (![blocks.lastObject[@"identity"] isEqualToString:tableIdentity]) {
-                [blocks addObject:[@{ @"identity": tableIdentity, @"rows": [NSMutableArray array] } mutableCopy]];
+                [blocks addObject:[@{ @"identity": tableIdentity, @"rows": [NSMutableArray array],
+                                      @"firstLine": @(firstLine) } mutableCopy]];
                 for (NSNumber *alignment in table.columnAlignments) {
                     if (alignment.integerValue != NSPresentationIntentTableColumnAlignmentLeft &&
                         ![warnings containsObject:kMarkdownAlignmentWarning]) {
@@ -2829,6 +2898,7 @@ static NSAttributedString *attributedStringFromMarkdown(
                     }
                 }
             }
+            blocks.lastObject[@"lastLine"] = @(MAX(lastLine, [blocks.lastObject[@"lastLine"] integerValue]));
             markdownCollectTableCell(blocks.lastObject[@"rows"], intents, table.columnCount,
                 [parsed attributedSubstringFromRange:range]);
             return;
@@ -2842,11 +2912,14 @@ static NSAttributedString *attributedStringFromMarkdown(
         if (last && [last[@"identity"] isEqualToString:identity]) {
             [content appendAttributedString:
                 [parsed attributedSubstringFromRange:range]];
+            last[@"lastLine"] = @(MAX(lastLine, [last[@"lastLine"] integerValue]));
             return;
         }
         [blocks addObject:[@{
             @"identity": identity,
             @"intents": intents,
+            @"firstLine": @(firstLine),
+            @"lastLine": @(lastLine),
             @"content": [[parsed attributedSubstringFromRange:range] mutableCopy],
         } mutableCopy]];
     }];
@@ -2860,7 +2933,28 @@ static NSAttributedString *attributedStringFromMarkdown(
         }
     }];
     NSMutableAttributedString *rebuilt = [[NSMutableAttributedString alloc] init];
-    id previousParagraphStyle = nil;
+    __block id previousParagraphStyle = nil;
+    __block NSDictionary *above = nil;
+    NSArray<NSString *> *lines = [[[markdown stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
+        stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"] componentsSeparatedByString:@"\n"];
+    markdownPlaceBlocks(blocks, lines);
+    // Ends the paragraph above `block`, and adds the blank lines between them.
+    void (^startParagraph)(NSDictionary *) = ^(NSDictionary *block) {
+        if (above) {
+            [rebuilt appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"
+                attributes:previousParagraphStyle ? @{ kTTStyleAttribute: previousParagraphStyle } : @{}]];
+        }
+        for (NSUInteger count = markdownBlankLines(lines, above, block); count > 0; count--) {
+            id blank = newParagraphStyle(kTTStyleBody, nil);
+            NSPresentationIntent *quoteAbove = [above[@"intents"] lastObject], *quote = [block[@"intents"] lastObject];
+            if (quote.intentKind == NSPresentationIntentKindBlockQuote && quote.identity == quoteAbove.identity &&
+                NCResponds(blank, @selector(setBlockQuoteLevel:))) {
+                NCInstanceVoidNSUInteger(blank, @selector(setBlockQuoteLevel:), 1);
+            }
+            [rebuilt appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"
+                attributes:blank ? @{ kTTStyleAttribute: blank } : @{}]];
+        }
+    };
     for (NSMutableDictionary *block in blocks) {
         if (block[@"rows"]) {
             NSMutableArray *rows = [NSMutableArray array];
@@ -2878,12 +2972,10 @@ static NSAttributedString *attributedStringFromMarkdown(
                 failWithCode(@"materialization_failed", warnings.lastObject ?: @"Could not create the Markdown table");
             }
             bumpCloudChangeCount(table, @"notesctl markdown table");
-            if (rebuilt.length) {
-                [rebuilt appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"
-                    attributes:previousParagraphStyle ? @{ kTTStyleAttribute: previousParagraphStyle } : @{}]];
-            }
+            startParagraph(block);
             [rebuilt appendAttributedString:glyph];
             previousParagraphStyle = nil;
+            above = block;
             continue;
         }
         NSMutableAttributedString *content = block[@"content"];
@@ -2934,16 +3026,10 @@ static NSAttributedString *attributedStringFromMarkdown(
                             value:paragraphStyle
                             range:NSMakeRange(0, content.length)];
         }
-        if (rebuilt.length) {
-            NSDictionary *separatorAttributes = previousParagraphStyle
-                ? @{ kTTStyleAttribute: previousParagraphStyle }
-                : @{};
-            [rebuilt appendAttributedString:
-                [[NSAttributedString alloc] initWithString:@"\n"
-                                                attributes:separatorAttributes]];
-        }
+        startParagraph(block);
         [rebuilt appendAttributedString:markdownStoredText(content)];
         previousParagraphStyle = paragraphStyle;
+        above = block;
     }
     return rebuilt;
 }
@@ -14134,7 +14220,7 @@ static void handleComposeNote(NSDictionary *cmd, id context) {
                 // Needs the note (the glyph references a fresh ICInlineAttachment
                 // on it), so it cannot live in attributedForTextBlock.
                 NSAttributedString *dividerContent = dividerAttributedStringForNote(note, warnings);
-                if (composed.length) {
+                if (blocksApplied) {
                     [composed appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
                 }
                 [composed appendAttributedString:dividerContent];
@@ -14146,7 +14232,7 @@ static void handleComposeNote(NSDictionary *cmd, id context) {
             NSAttributedString *textContent = attributedForTextBlock(type, block, isCreate, &handled, warnings);
             if (handled) {
                 textContent = composeMaterializeNoteLinks(textContent, note, noteLinkTargets, moc);
-                if (composed.length) {
+                if (blocksApplied) {
                     [composed appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
                 }
                 [composed appendAttributedString:textContent];
@@ -14198,7 +14284,7 @@ static void handleComposeNote(NSDictionary *cmd, id context) {
                             @"Could not build inline link block"
                         );
                     }
-                    if (composed.length) {
+                    if (blocksApplied) {
                         [composed appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
                     }
                     [composed appendAttributedString:linkText];
@@ -14283,7 +14369,7 @@ static void handleComposeNote(NSDictionary *cmd, id context) {
                     stagingDirectory = nil;
                     [fileExpectations addObject:fileExpectation];
                 }
-                if (composed.length) {
+                if (blocksApplied) {
                     [composed appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
                 }
                 [composed appendAttributedString:glyph];

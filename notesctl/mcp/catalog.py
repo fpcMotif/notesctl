@@ -94,8 +94,11 @@ POSITION = string_prop("append adds after the existing body; prepend adds before
 BLOCKS = {
     "type": "array",
     "description": (
-        "Ordered NotesCTL blocks, up to 64 KiB encoded: title, body, headings, lists, checklist, quote, "
-        "code, divider, link, or table (rows: a list of rows of cell text). No attachment blocks, and no file, "
+        "Ordered NotesCTL blocks, up to 64 KiB encoded. Each has a type: heading, subheading, body, quote, or code "
+        "(text or runs), bulleted, dashed, numbered, or checklist (items), divider, link (url, text), or table "
+        "(rows: a list of rows of cell text). Notes adds no space between blocks: "
+        "start with a blank line, {\"type\": \"body\", \"text\": \"\"}, and put one between every two blocks. "
+        "No attachment blocks, and no file, "
         "path, or pasteboard input. A link is a plain hyperlink; linkMode rich, a card that downloads the page, "
         "needs the mcp.rich-links preference. To link to another note, add a run of only {\"noteLink\": "
         "\"<note UUID>\"} to a text block's runs; Notes shows that note's title."

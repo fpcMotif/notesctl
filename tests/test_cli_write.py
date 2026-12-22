@@ -1052,7 +1052,7 @@ def test_private_import_markdown_create_removes_matching_leading_h1(monkeypatch,
         {
             "action": "set_rich_body",
             "title": "Exported Note",
-            "markdown": "Body",
+            "markdown": "\nBody",
             "folder": "Imports",
         }
     ]
@@ -1114,7 +1114,7 @@ def test_public_import_markdown_create_removes_matching_leading_h1(monkeypatch, 
     )
 
     assert rc == 0
-    assert calls == [("Exported Note", "<p>Body</p>", "Imports", 12)]
+    assert calls == [("Exported Note", "<div><br></div><p>Body</p>", "Imports", 12)]
     assert json.loads(capsys.readouterr().out)["status"] == "created"
 
 
@@ -1139,7 +1139,9 @@ def test_public_import_markdown_create_preserves_different_leading_h1(monkeypatc
     )
 
     assert rc == 0
-    assert calls == [("Note Title", "<h1>Body Heading</h1><p>Body</p>")]
+    assert calls == [
+        ("Note Title", "<div><br></div><h1>Body Heading</h1><div><br></div><p>Body</p>")
+    ]
     assert json.loads(capsys.readouterr().out)["status"] == "created"
 
 

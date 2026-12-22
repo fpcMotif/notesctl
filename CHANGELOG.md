@@ -2,6 +2,12 @@
 
 All notable changes to NotesCTL are recorded here. NotesCTL uses semantic versioning.
 
+## 1.0.1
+
+- New notes keep their blank lines. Markdown import, including the ChatGPT workspace's, dropped every one, and Notes adds no space of its own, so headings and paragraphs came out packed together. The one exception is a blank line inside a list, which goes because it would restart the numbering.
+- `notesctl_create` and `notesctl_add_content` tell AI apps that Notes adds no space between blocks, and name every block type, so apps stop guessing names NotesCTL refuses.
+- `compose` keeps blank body blocks at the start. It dropped them, so a note could not begin with a blank line under its title.
+
 ## 1.0.0
 
 The first public release.

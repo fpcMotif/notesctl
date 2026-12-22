@@ -74,9 +74,14 @@ An `insert_after` replacement is `{"blocks": [...]}`. To add to the start or end
 
 `notesctl_create`, `notesctl_preview_add_content`, and inserts take NotesCTL blocks: `heading`, `subheading`, `body`, `quote`, `code`, `bulleted`, `dashed`, `numbered`, `checklist`, `divider`, `link`, and `table`. Text blocks take `text` or styled `runs`; lists and checklists take `items`; a `table` takes `rows`, a list of rows of cell text, such as `[["Name", "Score"], ["Alice", "95"]]`. A `link` block takes `url` and optional `text`, and is written as a plain link. A rich preview card (`linkMode: "rich"`) makes the Mac download the page, so it is refused unless the user turned on the `mcp.rich-links` preference.
 
+Notes adds no space between blocks: start with a blank line, `{"type": "body", "text": ""}`, and put one between every two blocks.
+
 ```json
-[{"type": "heading", "text": "Highlights"},
+[{"type": "body", "text": ""},
+ {"type": "heading", "text": "Highlights"},
+ {"type": "body", "text": ""},
  {"type": "body", "runs": [{"text": "Ready to ship", "bold": true}]},
+ {"type": "body", "text": ""},
  {"type": "checklist", "items": ["Draft post", "Publish"]}]
 ```
 

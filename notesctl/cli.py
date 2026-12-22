@@ -5813,7 +5813,7 @@ def run_batch_command(args: argparse.Namespace) -> int:
 
 
 def run_write_command(args: argparse.Namespace) -> int:
-    from .markdown_html import markdown_to_html, strip_matching_leading_h1
+    from .markdown_html import markdown_below_title, markdown_to_html
 
     command = args.command
     use_private = private_enabled(args)
@@ -5982,7 +5982,7 @@ def run_write_command(args: argparse.Namespace) -> int:
                 title = args.title or "Imported note"
                 payload["action"] = "set_rich_body"
                 payload["title"] = title
-                payload["markdown"] = strip_matching_leading_h1(markdown, title)
+                payload["markdown"] = markdown_below_title(markdown, title)
                 if args.folder:
                     payload["folder"] = args.folder
             _add_private_scope_guard(payload, args)
@@ -5998,7 +5998,7 @@ def run_write_command(args: argparse.Namespace) -> int:
             )
         else:
             title = args.title or "Imported note"
-            body_html = markdown_to_html(strip_matching_leading_h1(markdown, title), warnings)
+            body_html = markdown_to_html(markdown_below_title(markdown, title), warnings)
             res = bridge_mod.create_note_html(
                 title,
                 body_html,

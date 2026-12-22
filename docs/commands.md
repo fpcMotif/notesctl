@@ -931,9 +931,11 @@ again.
 - Create always makes a new note; it never updates a note with the same title.
   Without `--title`, the note is titled `Imported note`.
   Both routes drop the first line only when it is exactly `# <title>`
-  (case- and whitespace-sensitive), plus one blank line after it, because the
-  title is created separately. Append keeps the whole Markdown, including a
-  leading heading.
+  (case- and whitespace-sensitive), because the title is created separately.
+  Append keeps the whole Markdown, including a leading heading.
+- Every blank line in the Markdown becomes a blank line in the note, and create
+  puts one under the title. The exception is a blank line inside a list, which
+  would restart its numbering.
 - The whole file becomes one note. `---` and template separators in a folder
   export are never treated as note boundaries.
 - **Public route.** Markdown becomes a small HTML subset (headings, bold,
@@ -1319,6 +1321,8 @@ the [validated compose example](../examples/compose.json).
   formatting flags must be JSON booleans. A divider is Notes' native divider
   line; only when that private factory is missing does NotesCTL use a blank
   line and warn.
+- `compose` writes exactly the blocks you give it, and Notes adds no space
+  between them. For a blank line, add `{"type": "body", "text": ""}`.
 - A run of `{"noteLink": "<note-uuid>"}` is a link to another note, placed
   where the run sits in the paragraph: the same link as
   [`link --mode note`](#links-attachments-tables-highlights). Notes shows the
