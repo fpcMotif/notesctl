@@ -1,0 +1,118 @@
+namespace notesctl
+
+@derive(Copy)
+enum Rule {
+    Refuse
+    Switch
+    Text
+    Format
+    Count { low: u64 }
+}
+
+const READS: str = "accounts folders folder-tree notes recent pinned show search smart-folders tags stats links quick-notes trash locked"
+const MAX_ARGS: u64 = 128
+const MAX_ARG_BYTES: u64 = 49152
+
+pub fn listed(names: str, word: str) -> bool {
+    if word.is_empty() || word.contains(" ") { return false }
+    " $names ".contains(" $word ")
+}
+
+priv fn rule_for(command: str, flag: str) -> Rule {
+    if listed("--json --no-color", flag) { return .Switch }
+    if flag == "--format" { return .Format }
+    if flag == "--word-counts" && listed("notes recent pinned search quick-notes", command) { return .Switch }
+    if flag == "--limit" && listed("notes recent pinned search quick-notes trash", command) { return .Count(1) }
+    if command == "folders" && listed("--include-deleted --tree", flag) { return .Switch }
+    if listed("notes recent", command) {
+        if flag == "--include-deleted" { return .Switch }
+        if listed("--folder --since --changed-after", flag) { return .Text }
+    }
+    if command == "show" {
+        if flag == "--markdown" { return .Switch }
+        if flag == "--wrap" { return .Count(0) }
+    }
+    if command == "search" {
+        if listed("--all --report", flag) { return .Switch }
+        if listed("--query -q --folder", flag) { return .Text }
+        if flag == "--scan-limit" { return .Count(0) }
+    }
+    if command == "links" {
+        if flag == "--include-inline" { return .Switch }
+        if listed("--note-id --account --folder", flag) { return .Text }
+    }
+    if command == "trash" && flag == "--all" { return .Switch }
+    .Refuse
+}
+
+priv fn digits(text: str) -> bool {
+    if text.is_empty() || text.len() > 7 { return false }
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    true
+}
+
+priv fn accepts(rule: Rule, value: str) -> bool {
+    match rule {
+        .Refuse => false
+        .Switch => false
+        .Text => !value.is_empty() && !value.starts_with("-")
+        .Format => listed("plain table json", value)
+        .Count(low) => digits(value) && (std.num.parse_u64(value) ?? 0) >= low
+    }
+}
+
+priv fn takes(command: str, words: u64) -> bool {
+    if command == "show" { return words == 1 }
+    if command == "search" { return words <= 1 }
+    words == 0
+}
+
+priv fn fits(argv: Vec<str>) -> bool {
+    let size: u64 = 0
+    for item in argv { size += item.len() }
+    argv.len() <= MAX_ARGS && size <= MAX_ARG_BYTES
+}
+
+pub fn wants_json(args: Vec<str>) -> bool {
+    for i in 0..args.len() {
+        if args[i] == "--json" || args[i] == "--format=json" { return true }
+        if args[i] == "json" && i > 0 && args[i - 1] == "--format" { return true }
+    }
+    false
+}
+
+pub fn is_plain_read(args: Vec<str>) -> bool {
+    let command = ""
+    let words: u64 = 0
+    let at: u64 = 0
+    while at < args.len() {
+        let arg = args[at].clone()
+        at += 1
+        if !arg.starts_with("-") {
+            if command.is_empty() {
+                if !listed(READS, arg) { return false }
+                command = move arg
+                continue
+            }
+            if arg.is_empty() { return false }
+            words += 1
+            continue
+        }
+        let split = if arg.starts_with("--") { try { arg.find("=")? } catch { NotFound => arg.len() } } else { arg.len() }
+        let rule = rule_for(command, arg[0..split])
+        if rule is .Refuse { return false }
+        if rule is .Switch {
+            if split != arg.len() { return false }
+            continue
+        }
+        if split != arg.len() {
+            if !accepts(rule, arg[split + 1..arg.len()]) { return false }
+            continue
+        }
+        if at >= args.len() || !accepts(rule, args[at]) { return false }
+        at += 1
+    }
+    !command.is_empty() && takes(command, words) && fits(args)
+}

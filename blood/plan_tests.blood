@@ -1,0 +1,49 @@
+namespace notesctl
+
+test "plain reads go to the host" {
+    for line in ["notes", "recent --limit 5 --json", "--json --format table tags", "search release --folder Work", "search -q tag:x --all --report"] {
+        assert is_plain_read(line.split(" "))
+    }
+    for line in ["show 12 --markdown --wrap 0", "folders --tree", "links --note-id 4", "trash --all --limit=9", "notes --changed-after start"] {
+        assert is_plain_read(line.split(" "))
+    }
+}
+
+test "everything else goes to the original" {
+    for line in ["", "--version", "help", "notes extra", "notes --limit 0", "notes --limit x", "notes --lim 5", "notes --help", "show", "show 1 2"] {
+        assert !is_plain_read(line.split(" "))
+    }
+    for line in ["delete 4", "pin 4", "create T B", "edit 4", "export --note 4", "paper 4", "attachments", "notes --private", "tags --limit 4"] {
+        assert !is_plain_read(line.split(" "))
+    }
+    for line in ["search -q -tag:x", "notes --format xml", "notes --since", "notes --word-counts=1", "doctor --json", "capabilities --json"] {
+        assert !is_plain_read(line.split(" "))
+    }
+}
+
+test "answers from another protocol or with an error are not shown" {
+    let good = "{\"status\":\"ok\",\"protocolVersion\":5,\"exitCode\":2,\"stdoutBase64\":\"aGk=\",\"stderrBase64\":\"\"}"
+    let .Some(shown) = answer(good)? else { assert false; return }
+    assert shown.code == 2
+    assert std.text.from_utf8(shown.out)? == "hi"
+    assert answer("{\"status\":\"error\",\"protocolVersion\":5}")?.is_none()
+    assert answer("{\"status\":\"ok\",\"protocolVersion\":4}")?.is_none()
+}
+
+test "only indented JSON is shown as JSON" {
+    for text in ["", "[]\n", "{\n  \"a\": 1,\n  \"b\": [\n    \"café\"\n  ]\n}\n"] {
+        assert is_settled_json(std.bytes.of_str(text).view_of())
+    }
+    for text in ["{\"a\": 1}\n", "words\n", "[]\n\n", "{\n  \"a\": NaN\n}\n"] {
+        assert !is_settled_json(std.bytes.of_str(text).view_of())
+    }
+    assert wants_json("notes --format json".split(" "))
+    assert wants_json("--json notes".split(" "))
+    assert !wants_json("search json".split(" "))
+}
+
+test "slashes the host escapes are read back" {
+    let body = "{\"status\":\"ok\",\"protocolVersion\":5,\"exitCode\":0,\"stdoutBase64\":\"Pz8\\/\",\"stderrBase64\":\"\"}"
+    let .Some(shown) = answer(body)? else { assert false; return }
+    assert std.text.from_utf8(shown.out)? == "???"
+}

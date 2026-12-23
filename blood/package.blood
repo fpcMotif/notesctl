@@ -1,0 +1,6 @@
+Package {
+    name: "notesctl"
+    version: "0.1.0"
+    entry: "notesctl.main"
+    ffi: Ffi { symbols: ["execve"] }
+}
